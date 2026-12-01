@@ -60,7 +60,10 @@ namespace StageManager
 				UnregisterThumbnail();
 
 				if (IsLoaded && PreviewHandle != IntPtr.Zero)
+				{
 					StartCapture();
+					UpdateThumbnailProperties();
+				}
 			}
 		}
 
