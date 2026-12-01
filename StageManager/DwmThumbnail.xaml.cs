@@ -1,4 +1,4 @@
-﻿using StageManager.Native.Interop;
+using StageManager.Native.Interop;
 using System;
 using System.Windows;
 using System.Windows.Controls;
@@ -13,6 +13,7 @@ namespace StageManager
 			InitializeComponent();
 			CacheMode = new BitmapCache();
 			LayoutUpdated += DwmThumbnail_LayoutUpdated;
+			Loaded += DwmThumbnail_Loaded;
 			Unloaded += DwmThumbnail_Unloaded;
 		}
 
@@ -54,30 +55,19 @@ namespace StageManager
 		{
 			base.OnPropertyChanged(e);
 
-			if (nameof(PreviewHandle).Equals(e.Property.Name))
-			{
-				var oldHandle = (IntPtr)e.OldValue;
-				var newHandle = (IntPtr)e.NewValue;
-
-				if (newHandle != IntPtr.Zero)
-				{
-					if (oldHandle != IntPtr.Zero)
-						UnregisterThumbnail();
-
-					StartCapture();
-				}
-				else if (oldHandle != IntPtr.Zero)
-				{
-					UnregisterThumbnail();
-				}
-
-				UpdateThumbnailProperties();
-			}
-
-			if (nameof(IsVisible).Equals(e.Property.Name) && !(bool)e.NewValue && _dwmThumbnail != IntPtr.Zero)
+			if (e.Property == PreviewHandleProperty)
 			{
 				UnregisterThumbnail();
+
+				if (IsLoaded && PreviewHandle != IntPtr.Zero)
+					StartCapture();
 			}
+		}
+
+		private void DwmThumbnail_Loaded(object sender, RoutedEventArgs e)
+		{
+			StartCapture();
+			UpdateThumbnailProperties();
 		}
 
 		private void DwmThumbnail_LayoutUpdated(object? sender, EventArgs e)
@@ -107,48 +97,59 @@ namespace StageManager
 
 		private void StartCapture()
 		{
+			if (_dwmThumbnail != IntPtr.Zero || PreviewHandle == IntPtr.Zero)
+				return;
+
 			var window = FindWindow();
 			if (window is null) return;
 
 			var windowHandle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+			if (windowHandle == IntPtr.Zero) return;
 
 			var hr = NativeMethods.DwmRegisterThumbnail(windowHandle, PreviewHandle, out _dwmThumbnail);
 			if (hr != 0)
-				return;
+				_dwmThumbnail = IntPtr.Zero;
 		}
 
 		private Window? FindWindow() => _window ??= Window.GetWindow(this);
 
 		private void UpdateThumbnailProperties()
 		{
-			if (_dwmThumbnail == IntPtr.Zero)
+			if (_dwmThumbnail == IntPtr.Zero || !IsLoaded || ActualWidth <= 0 || ActualHeight <= 0)
 				return;
 
 			var window = FindWindow();
 			if (window is null) return;
 
-			var dpi = GetDpiScaleFactor();
-
-			var topLeft = TransformToVisual(window).Transform(new Point(0, 0));
-			var bottomRight = TransformToVisual(window).Transform(new Point(ActualWidth, ActualHeight));
-
-			var thumbnailRect = new RECT
+			try
 			{
-				top = (int)Math.Round(topLeft.Y * dpi.Y),
-				left = (int)Math.Round(topLeft.X * dpi.X),
-				bottom = (int)Math.Round(bottomRight.Y * dpi.Y),
-				right = (int)Math.Round(bottomRight.X * dpi.X)
-			};
+				var dpi = GetDpiScaleFactor();
+				var topLeft = TransformToVisual(window).Transform(new Point(0, 0));
+				var bottomRight = TransformToVisual(window).Transform(new Point(ActualWidth, ActualHeight));
 
-			var props = new DWM_THUMBNAIL_PROPERTIES
+				var thumbnailRect = new RECT
+				{
+					top = (int)Math.Round(topLeft.Y * dpi.Y),
+					left = (int)Math.Round(topLeft.X * dpi.X),
+					bottom = (int)Math.Round(bottomRight.Y * dpi.Y),
+					right = (int)Math.Round(bottomRight.X * dpi.X)
+				};
+
+				var props = new DWM_THUMBNAIL_PROPERTIES
+				{
+					fVisible = true,
+					dwFlags = (int)(DWM_TNP.DWM_TNP_VISIBLE | DWM_TNP.DWM_TNP_OPACITY | DWM_TNP.DWM_TNP_RECTDESTINATION | DWM_TNP.DWM_TNP_SOURCECLIENTAREAONLY),
+					opacity = 255,
+					rcDestination = thumbnailRect,
+					// Alt+Tab previews include the source window frame, not only its client area.
+					fSourceClientAreaOnly = false
+				};
+				NativeMethods.DwmUpdateThumbnailProperties(_dwmThumbnail, ref props);
+			}
+			catch (InvalidOperationException)
 			{
-				fVisible = true,
-				dwFlags = (int)(DWM_TNP.DWM_TNP_VISIBLE | DWM_TNP.DWM_TNP_OPACITY | DWM_TNP.DWM_TNP_RECTDESTINATION | DWM_TNP.DWM_TNP_SOURCECLIENTAREAONLY),
-				opacity = 255,
-				rcDestination = thumbnailRect,
-				fSourceClientAreaOnly = true
-			};
-			NativeMethods.DwmUpdateThumbnailProperties(_dwmThumbnail, ref props);
+				// The visual can be temporarily disconnected while WPF changes the scene layout.
+			}
 		}
 	}
 }
