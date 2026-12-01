@@ -12,32 +12,48 @@ namespace StageManager.Native.PInvoke
 
         public static bool IsCloaked(IntPtr hwnd)
         {
-            bool isCloaked;
-            Win32.DwmGetWindowAttribute(hwnd, (int)Win32.DwmWindowAttribute.DWMWA_CLOAKED, out isCloaked, Marshal.SizeOf(typeof(bool)));
-            return isCloaked;
-        }
-
-        public static bool IsAppWindow(IntPtr hwnd)
-        {
-            return (Win32.IsWindowVisible(hwnd) || Win32.IsIconic(hwnd)) &&
-                   !Win32.GetWindowExStyleLongPtr(hwnd).HasFlag(Win32.WS_EX.WS_EX_NOACTIVATE) &&
-                   !Win32.GetWindowStyleLongPtr(hwnd).HasFlag(Win32.WS.WS_CHILD);
-        }
-
-        public static bool IsAltTabWindow(IntPtr hWnd)
-        {
-            var exStyle = Win32.GetWindowExStyleLongPtr(hWnd);
-            if (exStyle.HasFlag(Win32.WS_EX.WS_EX_TOOLWINDOW) ||
-                Win32.GetWindow(hWnd, Win32.GW.GW_OWNER) != IntPtr.Zero)
-            {
+            if (hwnd == IntPtr.Zero)
                 return false;
-            }
-            if (exStyle.HasFlag(Win32.WS_EX.WS_EX_APPWINDOW))
-            {
+
+            var hr = Win32.DwmGetWindowAttribute(hwnd, (int)Win32.DwmWindowAttribute.DWMWA_CLOAKED,
+                out bool isCloaked, Marshal.SizeOf(typeof(bool)));
+            return hr == 0 && isCloaked;
+        }
+
+        // Mirrors the shell's representative-window heuristic used by Alt+Tab.
+        public static bool IsAppWindow(IntPtr hwnd) => IsAltTabWindow(hwnd);
+
+        public static bool IsAltTabWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !Win32.IsWindowVisible(hwnd) || IsCloaked(hwnd))
+                return false;
+
+            var exStyle = Win32.GetWindowExStyleLongPtr(hwnd);
+            var isAppWindow = exStyle.HasFlag(Win32.WS_EX.WS_EX_APPWINDOW);
+            var isToolWindow = exStyle.HasFlag(Win32.WS_EX.WS_EX_TOOLWINDOW);
+
+            // APPWINDOW makes an owned/tool window independently Alt+Tab-able.
+            if (isAppWindow)
                 return true;
+
+            if (isToolWindow || Win32.GetWindow(hwnd, Win32.GW.GW_OWNER) != IntPtr.Zero)
+                return false;
+
+            // A root-owner group contributes only its visible last-active popup.
+            var walk = Win32.GetAncestor(hwnd, Win32.GA.GA_ROOTOWNER);
+            if (walk == IntPtr.Zero)
+                walk = hwnd;
+
+            while (true)
+            {
+                var popup = Win32.GetLastActivePopup(walk);
+                if (popup == IntPtr.Zero || popup == walk || Win32.IsWindowVisible(popup))
+                    break;
+
+                walk = popup;
             }
 
-            return true;
+            return walk == hwnd;
         }
 
         public static void ForceForegroundWindow(IntPtr hWnd)
