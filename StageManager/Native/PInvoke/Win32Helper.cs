@@ -29,6 +29,10 @@ namespace StageManager.Native.PInvoke
                 return false;
 
             var exStyle = Win32.GetWindowExStyleLongPtr(hwnd);
+            if (exStyle.HasFlag(Win32.WS_EX.WS_EX_NOACTIVATE) ||
+                Win32.GetWindowStyleLongPtr(hwnd).HasFlag(Win32.WS.WS_CHILD))
+                return false;
+
             var isAppWindow = exStyle.HasFlag(Win32.WS_EX.WS_EX_APPWINDOW);
             var isToolWindow = exStyle.HasFlag(Win32.WS_EX.WS_EX_TOOLWINDOW);
 
